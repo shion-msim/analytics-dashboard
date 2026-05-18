@@ -31,6 +31,13 @@ const dummyUsers: UserData[] = [
   { id: '5', name: 'Evan Wright', email: 'evan@example.com', signupDate: '2026-05-01', status: 'Active' },
 ];
 
+function formatSignupDate(value: Date | string): string {
+  if (value instanceof Date) {
+    return value.toISOString().slice(0, 10);
+  }
+  return value;
+}
+
 export async function fetchRevenueData(): Promise<RevenueData[]> {
   try {
     // Only attempt to query if POSTGRES_URL is configured
@@ -48,7 +55,14 @@ export async function fetchRevenueData(): Promise<RevenueData[]> {
     
     return data.rows;
   } catch (error) {
-    console.error('Database Error:', error);
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('does not exist')) {
+      console.error(
+        'Database tables are missing. Run `npm run db:seed` after setting POSTGRES_URL in .env.local.',
+      );
+    } else {
+      console.error('Database Error:', error);
+    }
     return dummyRevenue;
   }
 }
@@ -60,16 +74,26 @@ export async function fetchRecentUsers(): Promise<UserData[]> {
       return dummyUsers;
     }
 
-    const data = await sql<UserData>`
+    const data = await sql<Omit<UserData, 'signupDate'> & { signupDate: Date | string }>`
       SELECT id, name, email, "signupDate", status
       FROM users
       ORDER BY "signupDate" DESC
       LIMIT 5
     `;
-    
-    return data.rows;
+
+    return data.rows.map((row) => ({
+      ...row,
+      signupDate: formatSignupDate(row.signupDate),
+    }));
   } catch (error) {
-    console.error('Database Error:', error);
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('does not exist')) {
+      console.error(
+        'Database tables are missing. Run `npm run db:seed` after setting POSTGRES_URL in .env.local.',
+      );
+    } else {
+      console.error('Database Error:', error);
+    }
     return dummyUsers;
   }
 }

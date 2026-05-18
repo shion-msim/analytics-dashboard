@@ -66,7 +66,7 @@ export default async function DashboardPage() {
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Rage Clicks (7d)</CardTitle>
+            <CardTitle className="text-sm font-medium">Rage Clicks (72h)</CardTitle>
             <MousePointerClick className="h-4 w-4 text-muted-foreground text-red-500" />
           </CardHeader>
           <CardContent>
