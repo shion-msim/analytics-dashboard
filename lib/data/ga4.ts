@@ -1,13 +1,58 @@
+import 'server-only';
 import { BetaAnalyticsDataClient } from '@google-analytics/data';
 
-const propertyId = process.env.GA4_PROPERTY_ID;
+function getGa4Config() {
+  const propertyId = process.env.GA4_PROPERTY_ID;
+  const clientEmail = process.env.GA4_CLIENT_EMAIL;
+  const privateKey = normalizePrivateKey(process.env.GA4_PRIVATE_KEY);
 
-const analyticsDataClient = new BetaAnalyticsDataClient({
-  credentials: {
-    client_email: process.env.GA4_CLIENT_EMAIL,
-    private_key: process.env.GA4_PRIVATE_KEY?.replace(/\\n/g, '\n'),
-  },
-});
+  return { propertyId, clientEmail, privateKey };
+}
+
+function normalizePrivateKey(key: string | undefined): string | undefined {
+  if (!key) return undefined;
+  return key.replace(/\\n/g, '\n').trim();
+}
+
+function getAnalyticsClient() {
+  const { clientEmail, privateKey } = getGa4Config();
+
+  return new BetaAnalyticsDataClient({
+    credentials: {
+      client_email: clientEmail,
+      private_key: privateKey,
+    },
+  });
+}
+
+function logGa4Error(error: unknown) {
+  const grpc = error as { code?: number; message?: string; details?: string };
+
+  const message =
+    (typeof grpc.message === 'string' && grpc.message) ||
+    (typeof grpc.details === 'string' && grpc.details) ||
+    (error instanceof Error ? error.message : undefined);
+
+  if (
+    grpc.code === 7 ||
+    message?.includes('PERMISSION_DENIED') ||
+    message?.includes('insufficient permissions')
+  ) {
+    console.error(
+      'GA4 API Error: Service account lacks access to this property. In GA4 → Admin → Property access management, add',
+      process.env.GA4_CLIENT_EMAIL,
+      'with at least Viewer role, then retry.',
+    );
+    return;
+  }
+
+  if (message && !message.includes('undefined')) {
+    console.error('GA4 API Error:', message);
+    return;
+  }
+
+  console.error('GA4 API Error:', error);
+}
 
 export type GAData = {
   date: string;
@@ -15,7 +60,6 @@ export type GAData = {
   activeUsers: number;
 };
 
-// Dummy data for fallback
 const dummyGAData: GAData[] = [
   { date: '2026-05-01', pageViews: 1200, activeUsers: 450 },
   { date: '2026-05-02', pageViews: 1350, activeUsers: 500 },
@@ -27,13 +71,22 @@ const dummyGAData: GAData[] = [
 ];
 
 export async function fetchAnalyticsData(): Promise<GAData[]> {
+  const { propertyId, clientEmail, privateKey } = getGa4Config();
+
   try {
-    if (!propertyId || !process.env.GA4_CLIENT_EMAIL || !process.env.GA4_PRIVATE_KEY) {
+    if (!propertyId || !clientEmail || !privateKey) {
       console.warn('GA4 credentials are not fully set. Using dummy data.');
       return dummyGAData;
     }
 
-    const [response] = await analyticsDataClient.runReport({
+    if (!privateKey.includes('BEGIN PRIVATE KEY')) {
+      console.warn(
+        'GA4_PRIVATE_KEY looks invalid (missing PEM header). Using dummy data.',
+      );
+      return dummyGAData;
+    }
+
+    const [response] = await getAnalyticsClient().runReport({
       property: `properties/${propertyId}`,
       dateRanges: [
         {
@@ -59,17 +112,17 @@ export async function fetchAnalyticsData(): Promise<GAData[]> {
           dimension: {
             dimensionName: 'date',
           },
-          desc: false, // ASC
+          desc: false,
         },
       ],
     });
 
-    const formattedData: GAData[] = (response.rows || []).map(row => {
-      // Format date from YYYYMMDD to YYYY-MM-DD
+    const formattedData: GAData[] = (response.rows || []).map((row) => {
       const rawDate = row.dimensionValues?.[0]?.value || '';
-      const date = rawDate.length === 8 
-        ? `${rawDate.substring(0, 4)}-${rawDate.substring(4, 6)}-${rawDate.substring(6, 8)}`
-        : rawDate;
+      const date =
+        rawDate.length === 8
+          ? `${rawDate.substring(0, 4)}-${rawDate.substring(4, 6)}-${rawDate.substring(6, 8)}`
+          : rawDate;
 
       return {
         date,
@@ -78,9 +131,9 @@ export async function fetchAnalyticsData(): Promise<GAData[]> {
       };
     });
 
-    return formattedData;
+    return formattedData.length > 0 ? formattedData : dummyGAData;
   } catch (error) {
-    console.error('GA4 API Error:', error);
+    logGa4Error(error);
     return dummyGAData;
   }
 }
